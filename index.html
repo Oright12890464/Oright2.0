@@ -578,16 +578,16 @@
       清除
     </button>
 
-  </div>
 
+    <!-- =========================
+         退料結果
+         ========================= -->
+    <div
+      id="leftResult"
+      class="result"
+      style="display:none;">
+    </div>
 
-  <!-- =========================
-       結果
-       ========================= -->
-  <div
-    id="leftResult"
-    class="result"
-    style="display:none;">
   </div>
 
 
@@ -665,7 +665,24 @@
 
     <div class="buttons">
 
+      <div
+        id="orderStatus"
+        style="
+          margin:12px 0 2px;
+          text-align:center;
+          color:#555;
+          font-size:14px;
+          font-weight:600;">
+        目前第 1 筆｜已保存 0 筆
+      </div>
+
       <div style="display:flex; gap:10px;">
+
+        <button
+          onclick="previousOrder()"
+          style="flex:1;">
+          上一筆
+        </button>
 
         <button
           onclick="nextOrder()"
@@ -1217,6 +1234,11 @@ function setupReturnEnterEvents() {
 
 let lastStockQty = null;
 
+// 數量換算紀錄：只有按下「下一筆」才會正式保存
+let orderHistory = [];
+let orderHistoryIndex = -1;
+let viewingNewOrder = true;
+
 
 [
   totalInput,
@@ -1229,6 +1251,68 @@ let lastStockQty = null;
   input.addEventListener('input', updateResult);
 
 });
+
+
+function getOrderSnapshot() {
+
+  return {
+    total: totalInput.value,
+    prep: prepInput.value,
+    unit: unitInput.value,
+    layerUnit: layerInput.value,
+    perPallet: perPalletInput.value,
+    resultHTML: resultDiv.innerHTML,
+    resultDisplay: resultDiv.style.display,
+    lastStockQty: lastStockQty
+  };
+
+}
+
+
+function restoreOrderSnapshot(data) {
+
+  totalInput.value = data.total;
+  prepInput.value = data.prep;
+  unitInput.value = data.unit;
+  layerInput.value = data.layerUnit;
+  perPalletInput.value = data.perPallet;
+
+  resultDiv.innerHTML = data.resultHTML;
+  resultDiv.style.display = data.resultDisplay;
+
+  lastStockQty = data.lastStockQty;
+
+  updateOrderStatus();
+
+}
+
+
+function sameOrderSnapshot(a, b) {
+
+  return JSON.stringify(a) === JSON.stringify(b);
+
+}
+
+
+function updateOrderStatus() {
+
+  const status = document.getElementById('orderStatus');
+
+  if (!status) return;
+
+  if (viewingNewOrder) {
+
+    status.textContent =
+      `目前第 ${orderHistory.length + 1} 筆｜已保存 ${orderHistory.length} 筆`;
+
+  } else {
+
+    status.textContent =
+      `目前第 ${orderHistoryIndex + 1} 筆｜共 ${orderHistory.length} 筆`;
+
+  }
+
+}
 
 
 function clearFields() {
@@ -1244,6 +1328,61 @@ function clearFields() {
 
   lastStockQty = null;
 
+  // 按下清除才會清空全部已保存的換算紀錄
+  orderHistory = [];
+  orderHistoryIndex = -1;
+  viewingNewOrder = true;
+
+  updateOrderStatus();
+
+}
+
+
+function startNextOrder(stockQty) {
+
+  totalInput.value = stockQty;
+  prepInput.value = '';
+  resultDiv.innerHTML = '';
+  resultDiv.style.display = 'none';
+
+  // 新的一筆必須重新輸入備料數量並計算，避免誤按重複保存
+  lastStockQty = null;
+  viewingNewOrder = true;
+  orderHistoryIndex = -1;
+
+  updateOrderStatus();
+  prepInput.focus();
+
+}
+
+
+function previousOrder() {
+
+  if (orderHistory.length === 0) {
+
+    alert('目前沒有已保存的上一筆資料');
+    return;
+
+  }
+
+  if (viewingNewOrder) {
+
+    orderHistoryIndex = orderHistory.length - 1;
+    viewingNewOrder = false;
+
+  } else if (orderHistoryIndex > 0) {
+
+    orderHistoryIndex--;
+
+  } else {
+
+    alert('已經是第一筆資料');
+    return;
+
+  }
+
+  restoreOrderSnapshot(orderHistory[orderHistoryIndex]);
+
 }
 
 
@@ -1252,21 +1391,47 @@ function nextOrder() {
   if (lastStockQty === null) {
 
     alert("請先計算一次再使用下一筆");
-
     return;
 
   }
 
+  const currentSnapshot = getOrderSnapshot();
+  const stockQtyForNext = lastStockQty;
 
-  totalInput.value = lastStockQty;
+  // 如果正在瀏覽已保存資料，先判斷是否有修改
+  if (!viewingNewOrder) {
 
-  prepInput.value = "";
+    const savedSnapshot = orderHistory[orderHistoryIndex];
 
-  resultDiv.innerHTML = "";
+    if (sameOrderSnapshot(currentSnapshot, savedSnapshot)) {
 
-  resultDiv.style.display = "none";
+      // 沒有修改：下一筆就是往後瀏覽，不重新建立紀錄
+      if (orderHistoryIndex < orderHistory.length - 1) {
 
-  prepInput.focus();
+        orderHistoryIndex++;
+        restoreOrderSnapshot(orderHistory[orderHistoryIndex]);
+        return;
+
+      }
+
+      // 已在最後一筆：進入新的空白筆數
+      startNextOrder(stockQtyForNext);
+      return;
+
+    }
+
+    // 有修改：更新目前這筆，並捨棄其後舊紀錄，建立新的後續紀錄
+    orderHistory[orderHistoryIndex] = currentSnapshot;
+    orderHistory = orderHistory.slice(0, orderHistoryIndex + 1);
+
+  } else {
+
+    // 新筆數完成計算後，按下一筆才正式存入紀錄
+    orderHistory.push(currentSnapshot);
+
+  }
+
+  startNextOrder(stockQtyForNext);
 
 }
 
@@ -1713,6 +1878,9 @@ function updateResult() {
   resultDiv.style.display = 'block';
 
 }
+
+
+updateOrderStatus();
 
 
 /* =========================================================
