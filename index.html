@@ -628,7 +628,7 @@
 
 
     <label for="unit">
-      單位：
+      箱數：
     </label>
 
     <input
@@ -648,6 +648,18 @@
       id="layerUnit"
       min="1"
       placeholder="請輸入每層數量"
+      oninput="updateResult()" />
+
+
+    <label for="bundleUnit">
+      把數：
+    </label>
+
+    <input
+      type="number"
+      id="bundleUnit"
+      min="1"
+      placeholder="請輸入每把數量"
       oninput="updateResult()" />
 
 
@@ -1132,6 +1144,9 @@ const resultDiv =
 const layerInput =
   document.getElementById('layerUnit');
 
+const bundleInput =
+  document.getElementById('bundleUnit');
+
 
 const inputOrder = [
 
@@ -1139,6 +1154,7 @@ const inputOrder = [
   prepInput,
   unitInput,
   layerInput,
+  bundleInput,
   perPalletInput
 
 ];
@@ -1245,7 +1261,8 @@ let viewingNewOrder = true;
   prepInput,
   unitInput,
   perPalletInput,
-  layerInput
+  layerInput,
+  bundleInput
 ].forEach(input => {
 
   input.addEventListener('input', updateResult);
@@ -1260,6 +1277,7 @@ function getOrderSnapshot() {
     prep: prepInput.value,
     unit: unitInput.value,
     layerUnit: layerInput.value,
+    bundleUnit: bundleInput.value,
     perPallet: perPalletInput.value,
     resultHTML: resultDiv.innerHTML,
     resultDisplay: resultDiv.style.display,
@@ -1275,6 +1293,7 @@ function restoreOrderSnapshot(data) {
   prepInput.value = data.prep;
   unitInput.value = data.unit;
   layerInput.value = data.layerUnit;
+  bundleInput.value = data.bundleUnit ?? '';
   perPalletInput.value = data.perPallet;
 
   resultDiv.innerHTML = data.resultHTML;
@@ -1321,6 +1340,7 @@ function clearFields() {
   prepInput.value = '';
   unitInput.value = '';
   layerInput.value = '';
+  bundleInput.value = '';
   perPalletInput.value = '';
 
   resultDiv.textContent = '';
@@ -1439,32 +1459,84 @@ function nextOrder() {
 function updateResult() {
 
   const total =
-    parseInt(totalInput.value);
+    totalInput.value === ''
+      ? NaN
+      : Number(totalInput.value);
 
   const prep =
     prepInput.value === ''
       ? null
-      : parseInt(prepInput.value);
+      : Number(prepInput.value);
 
   const unit =
     unitInput.value === ''
       ? null
-      : parseInt(unitInput.value);
+      : Number(unitInput.value);
+
+  const layerUnit =
+    layerInput.value === ''
+      ? null
+      : Number(layerInput.value);
+
+  const bundleUnit =
+    bundleInput.value === ''
+      ? null
+      : Number(bundleInput.value);
 
   const perPallet =
     perPalletInput.value === ''
       ? null
-      : parseInt(perPalletInput.value);
+      : Number(perPalletInput.value);
+
+  resultDiv.innerHTML = '';
+  lastStockQty = null;
 
 
-  resultDiv.textContent = '';
-
-
-  if (isNaN(total) || total <= 0) {
+  if (!Number.isFinite(total) || total <= 0) {
 
     resultDiv.textContent =
       '請輸入有效的數量（總數），且必須大於0';
 
+    resultDiv.style.display = 'block';
+    return;
+
+  }
+
+
+  const unitSettings = [
+    { name: '箱數（每箱）', value: unit },
+    { name: '層數（每層）', value: layerUnit },
+    { name: '把數（每把）', value: bundleUnit },
+    { name: '板數（每板）', value: perPallet }
+  ];
+
+  for (const setting of unitSettings) {
+
+    if (
+      setting.value !== null &&
+      (!Number.isFinite(setting.value) || setting.value <= 0)
+    ) {
+
+      resultDiv.textContent =
+        `${setting.name}必須輸入大於0的數字`;
+
+      resultDiv.style.display = 'block';
+      return;
+
+    }
+
+  }
+
+
+  if (
+    prep !== null &&
+    (!Number.isFinite(prep) || prep < 0)
+  ) {
+
+    resultDiv.textContent =
+      '備料數量不能小於0';
+
+    resultDiv.style.display = 'block';
     return;
 
   }
@@ -1475,220 +1547,107 @@ function updateResult() {
     resultDiv.textContent =
       '備料數量不能大於總數量';
 
+    resultDiv.style.display = 'block';
     return;
+
+  }
+
+
+  // 依照 板 → 箱 → 層 → 把 → 支 的順序拆分。
+  // 未輸入的單位會自動跳過，餘數繼續交給下一個已設定單位換算。
+  function convert(totalQty) {
+
+    let remaining = totalQty;
+
+    const result = {
+      pallets: 0,
+      boxes: 0,
+      layers: 0,
+      bundles: 0,
+      units: 0
+    };
+
+    const steps = [
+      { key: 'pallets', size: perPallet },
+      { key: 'boxes', size: unit },
+      { key: 'layers', size: layerUnit },
+      { key: 'bundles', size: bundleUnit }
+    ];
+
+    for (const step of steps) {
+
+      if (step.size !== null) {
+
+        result[step.key] =
+          Math.floor(remaining / step.size);
+
+        remaining =
+          remaining % step.size;
+
+      }
+
+    }
+
+    result.units = remaining;
+    return result;
+
+  }
+
+
+  function formatResult(data) {
+
+    const parts = [];
+
+    if (perPallet !== null && data.pallets > 0)
+      parts.push(`${data.pallets}板`);
+
+    if (unit !== null && data.boxes > 0)
+      parts.push(`${data.boxes}箱`);
+
+    if (layerUnit !== null && data.layers > 0)
+      parts.push(`${data.layers}層`);
+
+    if (bundleUnit !== null && data.bundles > 0)
+      parts.push(`${data.bundles}把`);
+
+    // 所有未滿一個已設定單位的餘數，統一以支顯示。
+    if (data.units > 0 || parts.length === 0)
+      parts.push(`${data.units}支`);
+
+    return parts.join(' ');
+
+  }
+
+
+  function formatLine(label, quantity) {
+
+    const converted = convert(quantity);
+
+    return `${label}：${formatResult(converted)} (${quantity})`;
 
   }
 
 
   let result = '';
 
+  if (prep === null) {
 
-  function convert(totalQty) {
+    const current = convert(total);
 
-    let pallets = 0;
-    let boxes = 0;
-    let units = 0;
+    result =
+      `庫存數量：${formatResult(current)} (${total})`;
 
-
-    if (perPallet !== null) {
-
-      pallets =
-        Math.floor(totalQty / perPallet);
-
-      totalQty =
-        totalQty % perPallet;
-
-    }
-
-
-    if (unit !== null) {
-
-      boxes =
-        Math.floor(totalQty / unit);
-
-      totalQty =
-        totalQty % unit;
-
-    }
-
-
-    units = totalQty;
-
-
-    return {
-      pallets,
-      boxes,
-      units
-    };
-
-  }
-
-
-  function formatResult(
-    pallets,
-    boxes,
-    units
-  ) {
-
-    let result = '';
-
-    const layerUnit =
-      parseInt(
-        document
-        .getElementById('layerUnit')
-        ?.value
-      );
-
-
-    let layers = 0;
-    let remainUnits = units;
-
-
+    // 保留原本有設定板數及箱數時的板數組成提示。
     if (
-      !isNaN(layerUnit) &&
-      layerUnit > 0 &&
-      units > 0
+      perPallet !== null &&
+      unit !== null &&
+      current.pallets > 0
     ) {
 
-      layers =
-        Math.floor(units / layerUnit);
-
-      remainUnits =
-        units % layerUnit;
-
-    }
-
-
-    if (pallets > 0)
-      result += `${pallets}板 `;
-
-    if (boxes > 0)
-      result += `${boxes}箱 `;
-
-
-    if (
-      !isNaN(layerUnit) &&
-      layerUnit > 0
-    ) {
-
-      if (layers > 0)
-        result += `${layers}層 `;
-
-      if (remainUnits > 0)
-        result += `${remainUnits}支`;
-
-    } else {
-
-      if (units > 0)
-        result += `${units}支`;
-
-    }
-
-
-    return result.trim() || '0支';
-
-  }
-
-
-  /* =========================
-     情境判斷
-     ========================= */
-
-  if (
-    prep === null &&
-    unit === null &&
-    perPallet === null
-  ) {
-
-    result =
-      `庫存數量：${total}支`;
-
-  }
-
-
-  else if (
-    prep !== null &&
-    unit === null &&
-    perPallet === null
-  ) {
-
-    const stock =
-      total - prep;
-
-    lastStockQty = stock;
-
-
-    result =
-      `現況數量：${total}支<br>` +
-      `備料數量：${prep}支<br>` +
-      `庫存數量：${stock}支`;
-
-  }
-
-
-  else if (
-    unit !== null &&
-    perPallet === null &&
-    prep === null
-  ) {
-
-    const c = convert(total);
-
-    result =
-      `庫存數量：${formatResult(
-        0,
-        c.boxes,
-        c.units
-      )} (${total})`;
-
-  }
-
-
-  else if (
-    perPallet !== null &&
-    unit === null &&
-    prep === null
-  ) {
-
-    const c = convert(total);
-
-    result =
-      `庫存數量：${formatResult(
-        c.pallets,
-        0,
-        c.units
-      )} (${total})`;
-
-  }
-
-
-  else if (
-    unit !== null &&
-    perPallet !== null &&
-    prep === null
-  ) {
-
-    const c =
-      convert(total);
-
-    const remainAfterPallet =
-      total -
-      (c.pallets * perPallet);
-
-
-    result =
-      `庫存數量：${formatResult(
-        c.pallets,
-        c.boxes,
-        c.units
-      )} (${total})`;
-
-
-    if (c.pallets > 0) {
+      const remainAfterPallet = total % perPallet;
 
       result +=
-        `<br>庫存組成：${perPallet}×${c.pallets}板`;
-
+        `<br>庫存組成：${perPallet}×${current.pallets}板`;
 
       if (remainAfterPallet > 0) {
 
@@ -1699,174 +1658,22 @@ function updateResult() {
 
     }
 
-  }
+  } else {
 
-
-  else if (
-    prep !== null &&
-    unit !== null &&
-    perPallet === null
-  ) {
-
-    const stock =
-      total - prep;
-
+    const stock = total - prep;
     lastStockQty = stock;
-
-
-    const current =
-      convert(total);
-
-    const prepC =
-      convert(prep);
-
-    const stockC =
-      convert(stock);
-
 
     if (prep > 0) {
 
       result =
-        `現況數量：${formatResult(
-          0,
-          current.boxes,
-          current.units
-        )} (${total})<br>` +
-
-        `備料數量：${formatResult(
-          0,
-          prepC.boxes,
-          prepC.units
-        )} (${prep})<br>` +
-
-        `庫存數量：${formatResult(
-          0,
-          stockC.boxes,
-          stockC.units
-        )} (${stock})`;
+        `${formatLine('現況數量', total)}<br>` +
+        `${formatLine('備料數量', prep)}<br>` +
+        `${formatLine('庫存數量', stock)}`;
 
     } else {
 
       result =
-        `庫存數量：${formatResult(
-          0,
-          stockC.boxes,
-          stockC.units
-        )} (${stock})`;
-
-    }
-
-  }
-
-
-  else if (
-    prep !== null &&
-    perPallet !== null &&
-    unit === null
-  ) {
-
-    const stock =
-      total - prep;
-
-    lastStockQty = stock;
-
-
-    const current =
-      convert(total);
-
-    const prepC =
-      convert(prep);
-
-    const stockC =
-      convert(stock);
-
-
-    if (prep > 0) {
-
-      result =
-        `現況數量：${formatResult(
-          current.pallets,
-          0,
-          current.units
-        )} (${total})<br>` +
-
-        `備料數量：${formatResult(
-          prepC.pallets,
-          0,
-          prepC.units
-        )} (${prep})<br>` +
-
-        `庫存數量：${formatResult(
-          stockC.pallets,
-          0,
-          stockC.units
-        )} (${stock})`;
-
-    } else {
-
-      result =
-        `庫存數量：${formatResult(
-          stockC.pallets,
-          0,
-          stockC.units
-        )} (${stock})`;
-
-    }
-
-  }
-
-
-  else if (
-    prep !== null &&
-    unit !== null &&
-    perPallet !== null
-  ) {
-
-    const stock =
-      total - prep;
-
-    lastStockQty = stock;
-
-
-    const current =
-      convert(total);
-
-    const prepC =
-      convert(prep);
-
-    const stockC =
-      convert(stock);
-
-
-    if (prep > 0) {
-
-      result =
-        `現況數量：${formatResult(
-          current.pallets,
-          current.boxes,
-          current.units
-        )} (${total})<br>` +
-
-        `備料數量：${formatResult(
-          prepC.pallets,
-          prepC.boxes,
-          prepC.units
-        )} (${prep})<br>` +
-
-        `庫存數量：${formatResult(
-          stockC.pallets,
-          stockC.boxes,
-          stockC.units
-        )} (${stock})`;
-
-    } else {
-
-      result =
-        `庫存數量：${formatResult(
-          stockC.pallets,
-          stockC.boxes,
-          stockC.units
-        )} (${stock})`;
+        formatLine('庫存數量', stock);
 
     }
 
@@ -1874,7 +1681,6 @@ function updateResult() {
 
 
   resultDiv.innerHTML = result;
-
   resultDiv.style.display = 'block';
 
 }
